@@ -1,0 +1,8 @@
+services:
+  mongo-client:
+    image: mongo:7.0
+    container_name: aws_mongo_bridge
+    env_file:
+      - .env
+    entrypoint: ["tail", "-f", "/dev/null"]
+    restart: unless-stopped
