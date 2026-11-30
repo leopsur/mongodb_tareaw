@@ -26,7 +26,7 @@ COL = ENV.get("COLLECTION_NAME", "propuestas_actividades")
 
 
 def ejecutar_mongo(js_code):
-    """Ejecuta operaciones de MongoDB en AWS a través del contenedor puente."""
+    """Ejecuta operaciones de MongoDB en AWS mostrando evidencia ANTES, OPERACIÓN y DESPUÉS."""
     script_completo = f"""
     const dbRef = db.getSiblingDB('{DB_NAME}');
     const col = dbRef.getCollection('{COL}');
@@ -48,13 +48,15 @@ def ejecutar_mongo(js_code):
         print("\n[ERROR DE CONEXIÓN]:", resultado.stderr)
     else:
         salida = resultado.stdout.strip()
-        print("\n--- RESPUESTA DESDE MONGODB (ACTIVITYLEO - AWS) ---")
+        print("\n=================================================================")
+        print(" EVIDENCIA DE EJECUCIÓN EN MONGODB (ACTIVITYLEO - AWS)")
+        print("=================================================================")
         print(
             salida
             if salida
             else "Operación ejecutada (0 documentos devueltos)."
         )
-        print("---------------------------------------------------\n")
+        print("=================================================================\n")
 
 
 def menu():
@@ -80,7 +82,9 @@ def menu():
         "17": "Búsqueda limitada a 10 propuestas (.limit(10))",
         "18": "Filtrar propuestas por expresión regular ($regex)",
         "19": "Filtrar propuestas con operación de tipo Array ($all)",
-        "20": "Filtrar propuestas con operación Evaluation distinta de regex ($mod)",
+        "20": (
+            "Filtrar propuestas con operación Evaluation distinta de regex ($mod)"
+        ),
         "0": "Salir",
     }
 
@@ -97,7 +101,7 @@ def menu():
             print("Saliendo de ActivityLeo...")
             break
 
-        # 1 - Insertar un registro
+        # 1 - Insertar un registro (Muestra conteo antes, documento insertado y estado después)
         elif opcion == "1":
             titulo = input(
                 "Título de la propuesta (ej. Hackathon de Inteligencia Artificial): "
@@ -119,19 +123,22 @@ def menu():
                 "origen": "Encuesta Alumnos",
                 "estado": "Pendiente",
                 "etiquetas": ["eso", "bachillerato", "aws"],
-                "observacion_comite": None,  # Valor nulo intencionado para probar punto 7
+                "observacion_comite": None,
             }
             js = f"""
+            const totalAntes = col.countDocuments();
             const res = col.insertOne({json.dumps(doc)});
+            const creado = col.findOne({{_id: res.insertedId}});
+            const totalDespues = col.countDocuments();
             printjson({{
-                operacion: "insertOne",
-                id_creado: res.insertedId,
-                propuesta_creada: col.findOne({{_id: res.insertedId}})
+                "1_ESTADO_ACTUAL_ANTES": {{ total_documentos_en_coleccion: totalAntes }},
+                "2_OPERACION_INSERT_ONE": {{ id_generado: res.insertedId, registro_insertado: creado }},
+                "3_VERIFICACION_DESPUES": {{ total_documentos_en_coleccion: totalDespues, diferencia: "+" + (totalDespues - totalAntes) }}
             }});
             """
             ejecutar_mongo(js)
 
-        # 2 - Insertar varios registros (Datos reales extraídos de activityleo_datos_unificados.json)
+        # 2 - Insertar varios registros
         elif opcion == "2":
             docs = [
                 {
@@ -158,7 +165,7 @@ def menu():
                     "origen": "Redes Sociales",
                     "estado": "Aprobada",
                     "etiquetas": ["gaming", "esports", "bachillerato"],
-                    "observacion_comite": None,  # Nulo para el punto 7
+                    "observacion_comite": None,
                 },
                 {
                     "id_propuesta": "PROP-03",
@@ -171,7 +178,6 @@ def menu():
                     "origen": "Encuesta Alumnos",
                     "estado": "Confirmada",
                     "etiquetas": ["deporte", "baloncesto", "eso"],
-                    # Sin 'observacion_comite' para probar el punto 8 ($exists: false)
                 },
                 {
                     "id_propuesta": "PROP-04",
@@ -196,53 +202,62 @@ def menu():
                     "origen": "Redes Sociales",
                     "estado": "En revisión",
                     "etiquetas": ["deporte", "urbano"],
-                    # Sin 'observacion_comite' para el punto 8
                 },
             ]
             js = f"""
+            const totalAntes = col.countDocuments();
             const res = col.insertMany({json.dumps(docs)});
             const ids = Object.values(res.insertedIds);
+            const creados = col.find({{_id: {{$in: ids}}}}).toArray();
+            const totalDespues = col.countDocuments();
             printjson({{
-                operacion: "insertMany",
-                total_insertados: ids.length,
-                propuestas_creadas: col.find({{_id: {{$in: ids}}}}).toArray()
+                "1_ESTADO_ACTUAL_ANTES": {{ total_documentos_en_coleccion: totalAntes }},
+                "2_OPERACION_INSERT_MANY": {{ total_insertados: ids.length, registros_creados: creados }},
+                "3_VERIFICACION_DESPUES": {{ total_documentos_en_coleccion: totalDespues, diferencia: "+" + (totalDespues - totalAntes) }}
             }});
             """
             ejecutar_mongo(js)
 
-        # 3 - Actualizar un registro
+        # 3 - Actualizar un registro (Muestra el documento ANTES y el documento DESPUÉS)
         elif opcion == "3":
             titulo_buscar = input(
                 "Título exacto de la propuesta a actualizar (ej. Liga de Baloncesto Urbano 3x3): "
             )
             nuevos_votos = int(input("Nuevo total de votos registrados: "))
             js = f"""
-            const actualizado = col.findOneAndUpdate(
+            const antes = col.findOne({{titulo_propuesta: {json.dumps(titulo_buscar)}}});
+            const despues = col.findOneAndUpdate(
                 {{titulo_propuesta: {json.dumps(titulo_buscar)}}},
                 {{$set: {{total_votos: {nuevos_votos}, estado: "Aprobada"}}}},
                 {{returnDocument: "after"}}
             );
-            printjson({{operacion: "updateOne", propuesta_actualizada: actualizado}});
+            printjson({{
+                "1_ESTADO_ACTUAL_ANTES": antes,
+                "2_CAMBIO_APLICADO": {{ filtro: {{titulo_propuesta: {json.dumps(titulo_buscar)}}}, nuevos_valores: {{total_votos: {nuevos_votos}, estado: "Aprobada"}} }},
+                "3_VERIFICACION_DESPUES": despues
+            }});
             """
             ejecutar_mongo(js)
 
-        # 4 - Actualizar varios registros
+        # 4 - Actualizar varios registros (Muestra lista ANTES, resumen modificación y lista DESPUÉS)
         elif opcion == "4":
             cat = input(
-                "Categoría a actualizar masivamente (ej. Tecnología y Robótica): "
+                "Categoría a actualizar masivamente (ej. Tecnología y Robótica o Deporte Urbano): "
             )
             votos_extra = int(
                 input("Cantidad de votos extra a sumar a esa categoría (ej. 10): ")
             )
             js = f"""
+            const antes = col.find({{nombre_categoria: {json.dumps(cat)}}}).toArray();
             const res = col.updateMany(
                 {{nombre_categoria: {json.dumps(cat)}}},
                 {{$inc: {{total_votos: {votos_extra}}}}}
             );
+            const despues = col.find({{nombre_categoria: {json.dumps(cat)}}}).toArray();
             printjson({{
-                operacion: "updateMany",
-                total_modificados: res.modifiedCount,
-                propuestas_actualizadas: col.find({{nombre_categoria: {json.dumps(cat)}}}).toArray()
+                "1_ESTADO_ACTUAL_ANTES": antes,
+                "2_OPERACION_UPDATE_MANY": {{ categoria_filtrada: {json.dumps(cat)}, incremento_votos: {votos_extra}, documentos_modificados: res.modifiedCount }},
+                "3_VERIFICACION_DESPUES": despues
             }});
             """
             ejecutar_mongo(js)
@@ -253,7 +268,12 @@ def menu():
                 "Filtrar por nombre_categoria (ej. Tecnología y Robótica): "
             )
             js = f"""
-            printjson(col.find({{nombre_categoria: {json.dumps(cat)}}}).toArray());
+            const totalCol = col.countDocuments();
+            const encontrados = col.find({{nombre_categoria: {json.dumps(cat)}}}).toArray();
+            printjson({{
+                "1_CONTEXTO_COLECCION": {{ total_registros_en_bd: totalCol, filtro_aplicado: {{nombre_categoria: {json.dumps(cat)}}} }},
+                "2_RESULTADOS_OBTENIDOS": {{ total_coincidencias: encontrados.length, registros: encontrados }}
+            }});
             """
             ejecutar_mongo(js)
 
@@ -262,7 +282,13 @@ def menu():
             cat = input("Categoría (ej. Tecnología y Robótica): ")
             votos_min = int(input("Votos mínimos requeridos (ej. 40): "))
             js = f"""
-            printjson(col.find({{nombre_categoria: {json.dumps(cat)}, total_votos: {{$gte: {votos_min}}}}}).toArray());
+            const totalCol = col.countDocuments();
+            const filtro = {{nombre_categoria: {json.dumps(cat)}, total_votos: {{$gte: {votos_min}}}}};
+            const encontrados = col.find(filtro).toArray();
+            printjson({{
+                "1_CONTEXTO_COLECCION": {{ total_registros_en_bd: totalCol, filtro_compuesto: filtro }},
+                "2_RESULTADOS_OBTENIDOS": {{ total_coincidencias: encontrados.length, registros: encontrados }}
+            }});
             """
             ejecutar_mongo(js)
 
@@ -275,7 +301,13 @@ def menu():
                 or "observacion_comite"
             )
             js = f"""
-            printjson(col.find({{{json.dumps(atributo)}: {{$ne: null, $exists: true}}}}).toArray());
+            const todos = col.find({{}}, {{titulo_propuesta: 1, {json.dumps(atributo)}: 1}}).toArray();
+            const filtrados = col.find({{{json.dumps(atributo)}: {{$ne: null, $exists: true}}}}).toArray();
+            printjson({{
+                "1_ESTADO_ACTUAL_TODOS_LOS_REGISTROS": todos,
+                "2_FILTRO_NO_NULOS": {{{json.dumps(atributo)}: {{$ne: null, $exists: true}}}},
+                "3_RESULTADOS_SIN_NULOS": {{ total_encontrados: filtrados.length, registros: filtrados }}
+            }});
             """
             ejecutar_mongo(js)
 
@@ -283,12 +315,18 @@ def menu():
         elif opcion == "8":
             atributo = (
                 input(
-                    "Atributo que NO debe existir en el documento (Enter para 'observacion_comite'): "
+                    "Atributo que NO debe existir (Enter para 'observacion_comite'): "
                 ).strip()
                 or "observacion_comite"
             )
             js = f"""
-            printjson(col.find({{{json.dumps(atributo)}: {{$exists: false}}}}).toArray());
+            const todos = col.find({{}}, {{titulo_propuesta: 1, {json.dumps(atributo)}: 1}}).toArray();
+            const filtrados = col.find({{{json.dumps(atributo)}: {{$exists: false}}}}).toArray();
+            printjson({{
+                "1_ESTADO_ACTUAL_TODOS_LOS_REGISTROS": todos,
+                "2_FILTRO_ATRIBUTO_INEXISTENTE": {{{json.dumps(atributo)}: {{$exists: false}}}},
+                "3_RESULTADOS_SIN_EL_ATRIBUTO": {{ total_encontrados: filtrados.length, registros: filtrados }}
+            }});
             """
             ejecutar_mongo(js)
 
@@ -299,7 +337,12 @@ def menu():
             )
             lista = [x.strip() for x in entrada.split(",") if x.strip()]
             js = f"""
-            printjson(col.find({{nombre_categoria: {{$in: {json.dumps(lista)}}}}}).toArray());
+            const totalCol = col.countDocuments();
+            const encontrados = col.find({{nombre_categoria: {{$in: {json.dumps(lista)}}}}}).toArray();
+            printjson({{
+                "1_CONTEXTO_COLECCION": {{ total_registros_en_bd: totalCol, lista_buscada_in: {json.dumps(lista)} }},
+                "2_RESULTADOS_OBTENIDOS": {{ total_coincidencias: encontrados.length, registros: encontrados }}
+            }});
             """
             ejecutar_mongo(js)
 
@@ -309,7 +352,13 @@ def menu():
                 input("Mostrar propuestas con total_votos SUPERIOR a (ej. 30): ")
             )
             js = f"""
-            printjson(col.find({{total_votos: {{$gt: {valor}}}}}).toArray());
+            const todosResumen = col.find({{}}, {{titulo_propuesta: 1, total_votos: 1}}).toArray();
+            const encontrados = col.find({{total_votos: {{$gt: {valor}}}}}).toArray();
+            printjson({{
+                "1_ESTADO_ACTUAL_VOTOS": todosResumen,
+                "2_FILTRO_NUMERICO": {{ total_votos: {{$gt: {valor}}} }},
+                "3_RESULTADOS_SUPERIORES": {{ total_coincidencias: encontrados.length, registros: encontrados }}
+            }});
             """
             ejecutar_mongo(js)
 
@@ -322,7 +371,12 @@ def menu():
                 input("Condición 2 - O total_votos mayor a (ej. 45): ")
             )
             js = f"""
-            printjson(col.find({{$or: [{{nombre_espacio: {json.dumps(espacio)}}}, {{total_votos: {{$gt: {votos}}}}}]}}).toArray());
+            const filtro = {{$or: [{{nombre_espacio: {json.dumps(espacio)}}}, {{total_votos: {{$gt: {votos}}}}}]}};
+            const encontrados = col.find(filtro).toArray();
+            printjson({{
+                "1_FILTRO_OR_APLICADO": filtro,
+                "2_RESULTADOS_OBTENIDOS": {{ total_coincidencias: encontrados.length, registros: encontrados }}
+            }});
             """
             ejecutar_mongo(js)
 
@@ -334,33 +388,47 @@ def menu():
                 )
             )
             js = f"""
-            printjson(col.find({{capacidad_maxima: {{$not: {{$gt: {cap}}}}}}}).toArray());
+            const todosResumen = col.find({{}}, {{titulo_propuesta: 1, capacidad_maxima: 1}}).toArray();
+            const encontrados = col.find({{capacidad_maxima: {{$not: {{$gt: {cap}}}}}}}).toArray();
+            printjson({{
+                "1_ESTADO_ACTUAL_CAPACIDADES": todosResumen,
+                "2_FILTRO_NEGACION_NOT": {{ capacidad_maxima: {{$not: {{$gt: {cap}}}}} }},
+                "3_RESULTADOS_QUE_NO_SUPERAN_LIMITE": {{ total_coincidencias: encontrados.length, registros: encontrados }}
+            }});
             """
             ejecutar_mongo(js)
 
-        # 13 - Eliminar un registro
+        # 13 - Eliminar un registro (Muestra conteo y registro antes, borrado y conteo después)
         elif opcion == "13":
             titulo = input(
                 "Título exacto de la propuesta a eliminar (ej. Exhibición Skate y Parkour): "
             )
             js = f"""
+            const totalAntes = col.countDocuments();
             const eliminado = col.findOneAndDelete({{titulo_propuesta: {json.dumps(titulo)}}});
-            printjson({{operacion: "deleteOne", propuesta_eliminada: eliminado}});
+            const totalDespues = col.countDocuments();
+            printjson({{
+                "1_ESTADO_ACTUAL_ANTES": {{ total_documentos_en_coleccion: totalAntes }},
+                "2_REGISTRO_ELIMINADO": eliminado,
+                "3_VERIFICACION_DESPUES": {{ total_documentos_en_coleccion: totalDespues, sigue_existiendo: col.findOne({{titulo_propuesta: {json.dumps(titulo)}}}) }}
+            }});
             """
             ejecutar_mongo(js)
 
-        # 14 - Eliminar varios registros
+        # 14 - Eliminar varios registros (Muestra registros a borrar antes, deleteMany y estado después)
         elif opcion == "14":
             cat = input(
                 "Eliminar todas las propuestas de la categoría (ej. Deporte Urbano): "
             )
             js = f"""
-            const a_borrar = col.find({{nombre_categoria: {json.dumps(cat)}}}).toArray();
+            const totalAntes = col.countDocuments();
+            const aBorrar = col.find({{nombre_categoria: {json.dumps(cat)}}}).toArray();
             const res = col.deleteMany({{nombre_categoria: {json.dumps(cat)}}});
+            const totalDespues = col.countDocuments();
             printjson({{
-                operacion: "deleteMany",
-                total_eliminados: res.deletedCount,
-                propuestas_eliminadas: a_borrar
+                "1_ESTADO_ACTUAL_ANTES": {{ total_documentos_en_coleccion: totalAntes, documentos_que_coinciden: aBorrar }},
+                "2_OPERACION_DELETE_MANY": {{ total_eliminados: res.deletedCount }},
+                "3_VERIFICACION_DESPUES": {{ total_documentos_en_coleccion: totalDespues, restantes_de_esa_categoria: col.find({{nombre_categoria: {json.dumps(cat)}}}).toArray() }}
             }});
             """
             ejecutar_mongo(js)
@@ -374,7 +442,11 @@ def menu():
                 or "total_votos"
             )
             js = f"""
-            printjson(col.find().sort({{{json.dumps(campo)}: 1}}).toArray());
+            const ordenados = col.find().sort({{{json.dumps(campo)}: 1}}).toArray();
+            printjson({{
+                "1_CRITERIO_ORDENACION": {{ campo: {json.dumps(campo)}, direccion: "ASCENDENTE (1)" }},
+                "2_RESULTADOS_ORDENADOS": ordenados
+            }});
             """
             ejecutar_mongo(js)
 
@@ -387,14 +459,23 @@ def menu():
                 or "total_votos"
             )
             js = f"""
-            printjson(col.find().sort({{{json.dumps(campo)}: -1}}).toArray());
+            const ordenados = col.find().sort({{{json.dumps(campo)}: -1}}).toArray();
+            printjson({{
+                "1_CRITERIO_ORDENACION": {{ campo: {json.dumps(campo)}, direccion: "DESCENDENTE (-1)" }},
+                "2_RESULTADOS_ORDENADOS": ordenados
+            }});
             """
             ejecutar_mongo(js)
 
         # 17 - Búsqueda limitada a 10 registros
         elif opcion == "17":
             js = """
-            printjson(col.find().limit(10).toArray());
+            const totalEnColeccion = col.countDocuments();
+            const limitados = col.find().limit(10).toArray();
+            printjson({
+                "1_ESTADO_ACTUAL_COLECCION": { total_documentos_disponibles: totalEnColeccion, limite_aplicado: 10 },
+                "2_RESULTADOS_DEVUELTOS": { total_mostrados: limitados.length, registros: limitados }
+            });
             """
             ejecutar_mongo(js)
 
@@ -404,7 +485,13 @@ def menu():
                 "Patrón regex en 'titulo_propuesta' (ej. ^Taller|Torneo): "
             )
             js = f"""
-            printjson(col.find({{titulo_propuesta: {{$regex: {json.dumps(patron)}, $options: "i"}}}}).toArray());
+            const todosTitulos = col.find({{}}, {{titulo_propuesta: 1}}).toArray();
+            const encontrados = col.find({{titulo_propuesta: {{$regex: {json.dumps(patron)}, $options: "i"}}}}).toArray();
+            printjson({{
+                "1_TITULOS_EXISTENTES": todosTitulos,
+                "2_EXPRESION_REGULAR": {{ patron: {json.dumps(patron)}, opciones: "i (insensible a mayúsculas)" }},
+                "3_RESULTADOS_COINCIDENTES": {{ total: encontrados.length, registros: encontrados }}
+            }});
             """
             ejecutar_mongo(js)
 
@@ -415,7 +502,13 @@ def menu():
             )
             tags = [x.strip() for x in entrada.split(",") if x.strip()]
             js = f"""
-            printjson(col.find({{etiquetas: {{$all: {json.dumps(tags)}}}}}).toArray());
+            const todosArrays = col.find({{}}, {{titulo_propuesta: 1, etiquetas: 1}}).toArray();
+            const encontrados = col.find({{etiquetas: {{$all: {json.dumps(tags)}}}}}).toArray();
+            printjson({{
+                "1_ARRAYS_ACTUALES_EN_BD": todosArrays,
+                "2_OPERADOR_ARRAY_ALL": {{ etiquetas_requeridas: {json.dumps(tags)} }},
+                "3_RESULTADOS_COINCIDENTES": {{ total: encontrados.length, registros: encontrados }}
+            }});
             """
             ejecutar_mongo(js)
 
@@ -427,7 +520,13 @@ def menu():
                 )
             )
             js = f"""
-            printjson(col.find({{capacidad_maxima: {{$mod: [{divisor}, 0]}}}}).toArray());
+            const todasCapacidades = col.find({{}}, {{titulo_propuesta: 1, capacidad_maxima: 1}}).toArray();
+            const encontrados = col.find({{capacidad_maxima: {{$mod: [{divisor}, 0]}}}}).toArray();
+            printjson({{
+                "1_CAPACIDADES_ACTUALES_EN_BD": todasCapacidades,
+                "2_OPERADOR_EVALUATION_MOD": {{ campo: "capacidad_maxima", divisor: {divisor}, residuo_esperado: 0 }},
+                "3_RESULTADOS_COINCIDENTES": {{ total: encontrados.length, registros: encontrados }}
+            }});
             """
             ejecutar_mongo(js)
 
